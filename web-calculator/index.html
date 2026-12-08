@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calculator with History</title>
+<meta name="claude:search" content="A web calculator with a running history of past calculations. Tap or type an expression with add, subtract, multiply, divide, percent and parentheses, see the result live, and press equals to save it to the history list. Click any past entry to reuse its result; history is kept in this browser. Clean engineering-datasheet look with a large result display.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: precise, quiet, a tool that opens ready to use.
+   IDEA: an engineering datasheet — the calculator is a panel, history is the log table beside it.
+   PICTURE: the keypad and its large live result, top of the page under a slim title strip.
+   COLOUR and TYPE: cobalt #1240e0 strip and equals key, white panels, black ink, pale #eef2ff zones; Space Grotesk for figures, Inter for text.
+   LAYOUT: keypad left, history log right; stacks to title, keypad, history below 760px. */
+:root{color-scheme:light dark;
+  --bg:light-dark(#eef2ff,#0a0d18);--panel:light-dark(#fff,#121729);--ink:light-dark(#0b0d14,#e8ebf5);
+  --muted:light-dark(#5a6178,#9aa2bb);--line:light-dark(#d6dcf0,#252c45);--key:light-dark(#f4f6fd,#1a2038);
+  --key2:light-dark(#e3e8fb,#232b4a);--accent:#1240e0;--accent-ink:#fff;--err:light-dark(#c0123c,#ff6b8a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+header{background:var(--accent);color:#fff;padding:14px max(5vw,16px)}
+header h1{margin:0;font:600 22px/1.1 "Space Grotesk",Inter,sans-serif}
+main{max-width:1240px;margin:0 auto;padding:clamp(20px,4vw,48px) max(5vw,16px);display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:clamp(20px,3vw,40px);align-items:start}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px}
+.calc{padding:18px}
+.screen{background:var(--bg);border-radius:10px;padding:14px 16px;margin-bottom:14px;text-align:right;min-height:132px;display:flex;flex-direction:column;justify-content:flex-end}
+#expr{font:500 20px/1.3 "Space Grotesk",sans-serif;color:var(--muted);overflow-wrap:anywhere;min-height:26px}
+#out{font:600 clamp(36px,8vw,52px)/1.1 "Space Grotesk",sans-serif;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#out.err{color:var(--err);font-size:22px}
+.keys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.keys button{height:60px;border:0;border-radius:10px;background:var(--key);color:var(--ink);font:500 22px "Space Grotesk",sans-serif;cursor:pointer;transition:transform .06s}
+.keys button:active{transform:scale(.96)}
+.keys .op{background:var(--key2);color:var(--accent)}
+:root[data-theme=dark] .keys .op{color:#8fa8ff}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .keys .op{color:#8fa8ff}}
+.keys .eq{background:var(--accent);color:var(--accent-ink)}
+button:focus-visible{outline:3px solid #ff9f1c;outline-offset:2px}
+.hist{padding:18px 18px 8px}
+.hist-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}
+.hist-head h2{margin:0;font:600 20px "Space Grotesk",sans-serif}
+.hist-head span{color:var(--muted);font-size:14px}
+.ghost{min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:none;color:var(--ink);font:500 14px Inter,sans-serif;cursor:pointer}
+.ghost:disabled{opacity:.45;cursor:default}
+ol{list-style:none;margin:0;padding:0}
+li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;border-top:1px solid var(--line)}
+li .use{all:unset;cursor:pointer;padding:12px 8px;display:grid;gap:2px;text-align:right;border-radius:8px}
+li .use:hover{background:var(--bg)}
+li .use:focus-visible{outline:3px solid #ff9f1c}
+li .e{color:var(--muted);font:500 15px "Space Grotesk",sans-serif;overflow-wrap:anywhere}
+li .r{font:600 22px "Space Grotesk",sans-serif;overflow-wrap:anywhere}
+li time{color:var(--muted);font-size:13px;white-space:nowrap}
+li .del{width:44px;height:44px;border:0;background:none;color:var(--muted);font-size:20px;cursor:pointer;border-radius:8px}
+li .del:hover{color:var(--err)}
+.empty{color:var(--muted);padding:28px 8px;text-align:center;border-top:1px solid var(--line)}
+.hint{color:var(--muted);font-size:13px;margin:12px 2px 0}
+@media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){.keys button{transition:none}}
+</style>
+</head>
+<body>
+<header><h1>Calculator</h1></header>
+<main>
+  <section class="panel calc" aria-label="Calculator">
+    <div class="screen" aria-live="polite">
+      <div id="expr"></div>
+      <div id="out">0</div>
+    </div>
+    <div class="keys" id="keys">
+      <button data-k="AC" class="op" aria-label="Clear">AC</button>
+      <button data-k="BS" class="op" aria-label="Backspace">⌫</button>
+      <button data-k="(" class="op">(</button>
+      <button data-k=")" class="op">)</button>
+      <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+      <button data-k="÷" class="op" aria-label="Divide">÷</button>
+      <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+      <button data-k="×" class="op" aria-label="Multiply">×</button>
+      <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+      <button data-k="−" class="op" aria-label="Subtract">−</button>
+      <button data-k="0">0</button><button data-k=".">.</button>
+      <button data-k="%" class="op" aria-label="Percent">%</button>
+      <button data-k="+" class="op" aria-label="Add">+</button>
+      <button data-k="=" class="eq" style="grid-column:1/-1" aria-label="Equals">=</button>
+    </div>
+    <p class="hint">Keyboard works too: digits, + − * /, %, ( ), Enter, Backspace, Esc.</p>
+  </section>
+
+  <section class="panel hist" aria-label="History">
+    <div class="hist-head">
+      <div><h2>History</h2><span id="count"></span></div>
+      <button class="ghost" id="clear">Clear history</button>
+    </div>
+    <ol id="list"></ol>
+    <p class="hint">Click an entry to reuse its result. Saved in this browser only.</p>
+  </section>
+</main>
+
+<script>
+{
+const KEY = 'calc-history-v1', MAX = 200;
+const $ = id => document.getElementById(id);
+const exprEl = $('expr'), outEl = $('out'), listEl = $('list');
+let expr = '', justEvaluated = false;
+let history = load();
+
+function load() {
+  try { const h = JSON.parse(localStorage.getItem(KEY)); return Array.isArray(h) ? h : []; }
+  catch { return []; }
+}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(history)); } catch {} }
+
+// Recursive-descent evaluator (no eval). Grammar:
+// expr := term (('+'|'−') term)* ; term := unary (('×'|'÷') unary)*
+// unary := ('−'|'+') unary | postfix ; postfix := primary '%'* ; primary := number | '(' expr ')'
+function evaluate(src) {
+  const toks = src.replace(/\*/g, '×').replace(/\//g, '÷').replace(/-/g, '−').match(/\d*\.?\d+|\d+\.|[+−×÷%()]/g) || [];
+  if (toks.join('') !== src.replace(/\s/g, '').replace(/\*/g, '×').replace(/\//g, '÷').replace(/-/g, '−')) throw Error('Invalid input');
+  let i = 0;
+  const peek = () => toks[i], next = () => toks[i++];
+  function expression() {
+    let v = term();
+    while (peek() === '+' || peek() === '−') v = next() === '+' ? v + term() : v - term();
+    return v;
+  }
+  function term() {
+    let v = unary();
+    while (peek() === '×' || peek() === '÷') {
+      if (next() === '×') v *= unary();
+      else { const d = unary(); if (d === 0) throw Error("Can't divide by 0"); v /= d; }
+    }
+    return v;
+  }
+  function unary() {
+    if (peek() === '−') { next(); return -unary(); }
+    if (peek() === '+') { next(); return unary(); }
+    let v = primary();
+    while (peek() === '%') { next(); v /= 100; }
+    return v;
+  }
+  function primary() {
+    const t = next();
+    if (t === '(') { const v = expression(); if (next() !== ')') throw Error('Missing )'); return v; }
+    if (t !== undefined && /^[\d.]/.test(t)) return parseFloat(t);
+    throw Error('Incomplete expression');
+  }
+  const v = expression();
+  if (i < toks.length) throw Error('Unexpected ' + toks[i]);
+  if (!isFinite(v)) throw Error('Result too large');
+  return v;
+}
+
+function fmt(n) {
+  const r = parseFloat(n.toPrecision(12));
+  return Object.is(r, -0) ? '0' : String(r);
+}
+
+function render() {
+  exprEl.textContent = expr;
+  outEl.classList.remove('err');
+  if (!expr) { outEl.textContent = '0'; return; }
+  try { outEl.textContent = fmt(evaluate(expr)); }
+  catch { /* incomplete expression: keep the last good preview */ }
+}
+
+function renderHistory() {
+  $('count').textContent = history.length ? `${history.length} saved` : '';
+  $('clear').disabled = !history.length;
+  if (!history.length) { listEl.innerHTML = '<li class="empty" style="display:block">No calculations yet. Press = to save one here.</li>'; return; }
+  listEl.innerHTML = '';
+  history.forEach((h, idx) => {
+    const li = document.createElement('li');
+    const use = document.createElement('button');
+    use.className = 'use';
+    use.title = 'Use this result';
+    const e = document.createElement('span'); e.className = 'e'; e.textContent = h.expr + ' =';
+    const r = document.createElement('span'); r.className = 'r'; r.textContent = h.result;
+    const t = document.createElement('time'); t.dateTime = new Date(h.at).toISOString();
+    t.textContent = new Date(h.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    use.append(e, r, t);
+    use.onclick = () => { expr = h.result.replace(/-/g, '−'); justEvaluated = true; render(); };
+    const del = document.createElement('button');
+    del.className = 'del'; del.textContent = '×'; del.setAttribute('aria-label', 'Delete entry');
+    del.onclick = () => { history.splice(idx, 1); save(); renderHistory(); };
+    li.append(use, del);
+    listEl.append(li);
+  });
+}
+
+function press(k) {
+  const isOp = '+−×÷%'.includes(k);
+  if (k === 'AC') { expr = ''; justEvaluated = false; }
+  else if (k === 'BS') { expr = justEvaluated ? '' : expr.slice(0, -1); justEvaluated = false; }
+  else if (k === '=') {
+    if (!expr) return;
+    try {
+      const result = fmt(evaluate(expr));
+      if (!justEvaluated) { history.unshift({ expr, result, at: Date.now() }); history.length = Math.min(history.length, MAX); save(); renderHistory(); }
+      exprEl.textContent = justEvaluated ? '' : expr + ' =';
+      expr = result.replace(/-/g, '−'); justEvaluated = true;
+      outEl.classList.remove('err'); outEl.textContent = result;
+    } catch (e) { outEl.textContent = e.message; outEl.classList.add('err'); }
+    return;
+  }
+  else {
+    if (justEvaluated && !isOp) expr = '';  // new number starts fresh; operator continues from result
+    justEvaluated = false;
+    // replace a trailing binary operator instead of stacking two
+    if ('+×÷'.includes(k) && /[+−×÷]$/.test(expr)) expr = expr.slice(0, -1);
+    expr += k;
+  }
+  render();
+}
+
+$('keys').addEventListener('click', e => { const b = e.target.closest('button'); if (b) press(b.dataset.k); });
+$('clear').onclick = () => { history = []; save(); renderHistory(); };
+
+const keymap = { '*': '×', 'x': '×', '/': '÷', '-': '−', 'Enter': '=', '=': '=', 'Backspace': 'BS', 'Escape': 'AC', 'Delete': 'AC' };
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = keymap[e.key] || (/^[\d.+%()]$/.test(e.key) ? e.key : null);
+  if (!k) return;
+  e.preventDefault();
+  if (document.activeElement && document.activeElement.tagName === 'BUTTON') document.activeElement.blur();
+  press(k);
+});
+
+render();
+renderHistory();
+}
+</script>
+</body>
+</html>
